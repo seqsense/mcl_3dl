@@ -28,6 +28,7 @@
  */
 
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,7 @@
 #include "diagnostic_updater/diagnostic_updater.h"
 #include "geometry_msgs/PoseArray.h"
 #include "geometry_msgs/PoseWithCovarianceStamped.h"
+#include "geometry_msgs/Vector3Stamped.h"
 #include "mcl_3dl/mcl_3dl_engine.h"
 #include "mcl_3dl/parameters.h"
 #include "mcl_3dl_compat/compatibility.h"
@@ -118,6 +120,13 @@ public:
     pub_status_ = pnh_.advertise<mcl_3dl_msgs::Status>("status", 1, true);
     pub_matched_ = pnh_.advertise<sensor_msgs::PointCloud2>("matched", 2, true);
     pub_unmatched_ = pnh_.advertise<sensor_msgs::PointCloud2>("unmatched", 2, true);
+    if (params_.use_mrf_failure_detector_) {
+      pub_failure_probability_ =
+        nh_.advertise<geometry_msgs::Vector3Stamped>("failure_probability", 1, false);
+      for (const std::string name : {"mrf_aligned", "mrf_misaligned", "mrf_unknown"}) {
+        pub_classified_[name] = pnh_.advertise<sensor_msgs::PointCloud2>(name, 2, true);
+      }
+    }
 
     // Set up services
     srv_particle_size_ = mcl_3dl_compat::advertiseService(
@@ -152,6 +161,10 @@ protected:
     engine_.setPublishStatusCallback(std::bind(&MCL3dlNode::publishStatus, this, _1));
     engine_.setPublishMapCloudCallback(std::bind(&MCL3dlNode::publishMapCloud, this, _1));
     engine_.setBroadcastTransformCallback(std::bind(&MCL3dlNode::broadcastTransform, this, _1));
+    engine_.setPublishFailureProbabilityCallback(
+      std::bind(&MCL3dlNode::publishFailureProbability, this, _1));
+    engine_.setPublishClassifiedCallback(
+      std::bind(&MCL3dlNode::publishClassified, this, _1, std::placeholders::_2));
     engine_.setDiagUpdateCallback(std::bind(&MCL3dlNode::updateDiag, this));
     engine_.setCheckSubscribersCallback(std::bind(&MCL3dlNode::checkSubscribers, this, _1));
   }
@@ -190,11 +203,24 @@ protected:
       transforms.begin(), transforms.end());
     tfb_.sendTransform(base_transforms);
   }
+  void publishFailureProbability(const geometry_msgs::msg::Vector3Stamped & probability)
+  {
+    pub_failure_probability_.publish(
+      static_cast<const geometry_msgs::Vector3Stamped &>(probability));
+  }
+  void publishClassified(const std::string & name, const sensor_msgs::msg::PointCloud2 & pc)
+  {
+    const auto it = pub_classified_.find(name);
+    if (it == pub_classified_.end()) return;
+    it->second.publish(static_cast<const sensor_msgs::PointCloud2 &>(pc));
+  }
   void updateDiag() { diag_updater_.force_update(); }
   bool checkSubscribers(const std::string & topic)
   {
     if (topic == "matched") return pub_matched_.getNumSubscribers() > 0;
     if (topic == "unmatched") return pub_unmatched_.getNumSubscribers() > 0;
+    const auto it = pub_classified_.find(topic);
+    if (it != pub_classified_.end()) return it->second.getNumSubscribers() > 0;
     return false;
   }
 
@@ -272,6 +298,9 @@ protected:
     stat.add("Map Availability", has_map ? "true" : "false");
     stat.add("Odometry Availability", has_odom ? "true" : "false");
     stat.add("IMU Availability", has_imu ? "true" : "false");
+    if (params_.use_mrf_failure_detector_) {
+      stat.add("Failure Probability", engine_.getFailureProbability());
+    }
 
     mcl_3dl_msgs::msg::Status status = engine_.getStatus();
     status.entropy = engine_.getEntropy();
@@ -296,6 +325,8 @@ private:
   ros::Publisher pub_unmatched_;
   ros::Publisher pub_debug_marker_;
   ros::Publisher pub_status_;
+  ros::Publisher pub_failure_probability_;
+  std::map<std::string, ros::Publisher> pub_classified_;
   ros::Timer map_update_timer_;
   ros::ServiceServer srv_particle_size_;
   ros::ServiceServer srv_global_localization_;

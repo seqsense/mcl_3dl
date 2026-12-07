@@ -48,3 +48,15 @@ Copied particles are spread by the Gaussian noise.
 The node spreads particle distribution by given Gaussian noise if the ratio of the measured points which have corresponding map points is smaller than the threshold.
 By using the expansion resetting, the particle distribution can recover the true pose even if there are local minimum solutions, as shown on the right side of the figure below.
 ![left: without expansion resetting, right: with expansion resetting](images/expansion_resetting.gif)
+
+### Failure detection
+
+With `use_mrf_failure_detector`, *mcl_3dl* tells how likely the estimated pose is to be wrong and publishes it as `failure_probability` (`geometry_msgs/Vector3Stamped`, the probability in `vector.x`, negative when there were too few points to tell).
+It implements the misalignment recognition of N. Akai et al., "Misalignment Recognition Using Markov Random Fields With Fully Connected Latent Variables for Detecting Localization Failures," IEEE RA-L 4(4), 2019, following its reference implementation in [als_ros](https://github.com/NaokiAkai/als_ros).
+
+Once per measurement, points of the scan are placed at the estimated pose, and each gets a residual: the distance to the closest map point.
+Each point is either aligned, misaligned, or unknown (not in the map, such as a person), and each class has its own residual distribution: a normal distribution folded at zero, an exponential distribution, and a uniform distribution.
+The classes of all the points are estimated together on a Markov random field in which every point is connected to every other, so the classes are decided on the whole scan rather than point by point.
+The failure probability is the share of class assignments, sampled from the estimated classes, in which too many points are misaligned or unknown.
+
+The points of each class are published as `~/mrf_aligned`, `~/mrf_misaligned` and `~/mrf_unknown` while subscribed.

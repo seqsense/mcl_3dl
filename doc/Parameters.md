@@ -47,3 +47,34 @@ Description of the node parameters and how to tune them.
     IMU subscriber queue size
 - **cloud\_queue\_size** (int, default: `100`, unit: count):\
     Point cloud subscriber queue size
+
+## Failure detection
+
+- **use\_mrf\_failure\_detector** (bool, default: `false`):\
+    Estimate and publish the failure probability. The parameters below are read only when this is set.
+- **mrf\_failure\_detector/clip\_(near|far)** (float, default: `0.5`, `10.0`, unit: meter):\
+    Horizontal range of the points to use, in the robot frame.
+- **mrf\_failure\_detector/clip\_z\_(min|max)** (float, default: `-2.0`, `2.0`, unit: meter):\
+    Height range of the points to use, in the robot frame. Points on the floor fit the map at any horizontal error, so leaving them out makes a horizontal misalignment stand out.
+- **mrf\_failure\_detector/max\_residual\_error** (float, default: `1.0`, unit: meter):\
+    Points with no map point this close are not used. The closest map point is searched with *dist\_weight\_(x|y|z)* applied, and the residual is the distance to it in meters.
+- **mrf\_failure\_detector/max\_residual\_errors\_num** (int, default: `200`, unit: count):\
+    Number of points, sampled at random, to use per measurement. The inference costs the square of this.
+- **mrf\_failure\_detector/min\_valid\_residual\_errors\_num** (int, default: `10`, unit: count):\
+    With this many points or fewer, the failure probability is not estimated and published as a negative value.
+- **mrf\_failure\_detector/normal\_distribution\_(mean|var)** (float, default: `0.0`, `0.04`, unit: meter, meter^2):\
+    Residual distribution of aligned points. Set the variance to the spread of the residuals of aligned points: with the default, a residual close to zero is about as likely misaligned as aligned, and a few far points can then make the whole scan misaligned.
+- **mrf\_failure\_detector/exponential\_distribution\_lambda** (float, default: `4.0`, unit: 1/meter):\
+    Residual distribution of misaligned points.
+- **mrf\_failure\_detector/transition\_probability\_matrix** (float array, default: `[0.8, 0.0, 0.2, 0.0, 0.8, 0.2, 0.333, 0.333, 0.333]`):\
+    Row-major 3x3 matrix of how the class of one point bears on the class of another, in the order aligned, misaligned, unknown.
+- **mrf\_failure\_detector/max\_lpb\_computation\_num** (int, default: `1000`, unit: count):\
+    Maximum number of message passing steps after the first pass over all pairs.
+- **mrf\_failure\_detector/sampling\_num** (int, default: `1000`, unit: count):\
+    Number of class assignments sampled to estimate the failure probability.
+- **mrf\_failure\_detector/misalignment\_ratio\_threshold** (float, default: `0.1`, unit: ratio):\
+    A sampled assignment is a failure if the ratio of misaligned points to aligned and misaligned points is this or more,
+- **mrf\_failure\_detector/unknown\_ratio\_threshold** (float, default: `0.7`, unit: ratio):\
+    or if the ratio of unknown points to all the points is this or more.
+
+The defaults are those of als_ros, which is for 2D LiDARs. On ROS 2, the parameter names use `.` in place of `/`.

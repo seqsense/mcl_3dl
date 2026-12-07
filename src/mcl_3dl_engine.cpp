@@ -30,6 +30,7 @@
 #include "mcl_3dl/mcl_3dl_engine.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -71,6 +72,7 @@ MCL3dlEngine::MCL3dlEngine(tf2_ros::Buffer & tfbuf, const rclcpp::Logger & logge
   cnt_measure_(0),
   global_localization_fix_cnt_(0),
   point_rep_(new MyPointRepresentation),
+  failure_probability_(-1.0),
   engine_(seed_gen_())
 {
 }
@@ -135,6 +137,14 @@ bool MCL3dlEngine::configure(Parameters & params)
   float max_search_radius = 0;
   for (const auto & lm : lidar_measurements_) {
     max_search_radius = std::max(max_search_radius, lm.second->getMaxSearchRange());
+  }
+  if (params_->use_mrf_failure_detector_) {
+    // The residuals are looked up in kdtree_, which finds nothing farther than
+    // its chunks overlap.
+    max_search_radius =
+      std::max(max_search_radius, params_->mrf_failure_detector_params_->max_residual_error_);
+    mrf_failure_detector_ =
+      std::make_unique<MRFFailureDetector>(params_->mrf_failure_detector_params_, engine_());
   }
 
   RCLCPP_DEBUG(logger_, "max_search_radius: %0.3f", max_search_radius);
@@ -505,6 +515,8 @@ void MCL3dlEngine::measure()  // NOLINT(readability/fn_size)
   assert(std::isfinite(e.rot_.w_));
 
   e.rot_.normalize();
+
+  if (mrf_failure_detector_) detectFailure(e, *pc_local_full, ref_stamp);
 
   if (lidar_measurements_["beam"]) {
     visualization_msgs::msg::MarkerArray markers;
@@ -1147,6 +1159,90 @@ void MCL3dlEngine::diagnoseStatus(
 }
 
 float MCL3dlEngine::getEntropy() const { return pf_->getEntropy(); }
+
+void MCL3dlEngine::detectFailure(
+  const State6DOF & pose, const pcl::PointCloud<PointType> & pc_local, const rclcpp::Time & stamp)
+{
+  const auto ts = boost::chrono::high_resolution_clock::now();
+  const MRFFailureDetectorParameters & mrf = *params_->mrf_failure_detector_params_;
+
+  std::vector<size_t> candidates;
+  candidates.reserve(pc_local.size());
+  const float clip_near_sq = mrf.clip_near_ * mrf.clip_near_;
+  const float clip_far_sq = mrf.clip_far_ * mrf.clip_far_;
+  for (size_t i = 0; i < pc_local.size(); ++i) {
+    const auto & p = pc_local[i];
+    const float range_sq = p.x * p.x + p.y * p.y;
+    if (range_sq < clip_near_sq || clip_far_sq < range_sq) continue;
+    if (p.z < mrf.clip_z_min_ || mrf.clip_z_max_ < p.z) continue;
+    candidates.push_back(i);
+  }
+  // Visited in random order until enough points have a residual, which samples
+  // uniformly from the points that have one without looking every point up.
+  std::shuffle(candidates.begin(), candidates.end(), engine_);
+
+  std::vector<float> residuals;
+  pcl::PointCloud<pcl::PointXYZ> points;
+  std::vector<int> id(1);
+  std::vector<float> sqdist(1);
+  const auto & map = *kdtree_->getInputCloud();
+  for (const size_t i : candidates) {
+    if (residuals.size() >= mrf.max_residual_errors_num_) break;
+    const auto & p = pc_local[i];
+    const Vec3 pos = pose.pos_ + pose.rot_ * Vec3(p.x, p.y, p.z);
+    PointType query = p;
+    query.x = pos.x_;
+    query.y = pos.y_;
+    query.z = pos.z_;
+    // The search weighs the axes by dist_weight_*, as the likelihood does; the
+    // residual is the distance to the point it finds, in metres, which is what
+    // the class distributions describe.
+    if (!kdtree_->radiusSearch(query, mrf.max_residual_error_, id, sqdist, 1)) continue;
+    const auto & nearest = map[id[0]];
+    const float residual = (pos - Vec3(nearest.x, nearest.y, nearest.z)).norm();
+    if (residual > mrf.max_residual_error_) continue;
+    residuals.push_back(residual);
+    points.emplace_back(pos.x_, pos.y_, pos.z_);
+  }
+
+  failure_probability_ = mrf_failure_detector_->predict(residuals);
+  RCLCPP_DEBUG(
+    logger_, "Failure probability %0.3f from %d points (%0.3f sec.)", failure_probability_,
+    static_cast<int>(residuals.size()),
+    boost::chrono::duration<float>(boost::chrono::high_resolution_clock::now() - ts).count());
+
+  if (publish_failure_probability_cb_) {
+    geometry_msgs::msg::Vector3Stamped msg;
+    msg.header.stamp = stamp;
+    msg.header.frame_id = params_->frame_ids_.at("base_link");
+    msg.vector.x = failure_probability_;
+    publish_failure_probability_cb_(msg);
+  }
+
+  if (!publish_classified_cb_ || !check_subscribers_cb_) return;
+  static const std::array<std::string, 3> names = {"mrf_aligned", "mrf_misaligned", "mrf_unknown"};
+  std::array<bool, 3> wanted;
+  bool any = false;
+  for (size_t c = 0; c < names.size(); ++c) {
+    wanted[c] = check_subscribers_cb_(names[c]);
+    any = any || wanted[c];
+  }
+  if (!any) return;
+
+  std::array<pcl::PointCloud<pcl::PointXYZ>, 3> classified;
+  const auto & probs = mrf_failure_detector_->getClassProbabilities();
+  for (size_t i = 0; i < probs.size(); ++i) {
+    classified[MRFFailureDetector::getMostLikelyClass(probs[i])].push_back(points[i]);
+  }
+  for (size_t c = 0; c < names.size(); ++c) {
+    if (!wanted[c]) continue;
+    sensor_msgs::msg::PointCloud2 pc2;
+    pcl::toROSMsg(classified[c], pc2);
+    pc2.header.stamp = stamp;
+    pc2.header.frame_id = params_->frame_ids_.at("map");
+    publish_classified_cb_(names[c], pc2);
+  }
+}
 
 mcl_3dl_msgs::msg::Status MCL3dlEngine::getStatus() const { return status_; }
 
