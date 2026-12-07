@@ -191,6 +191,10 @@ TEST_F(FailureDetection, Aligned)
   EXPECT_EQ(failure_probability_->header.frame_id, "base_link");
   EXPECT_GE(failure_probability_->vector.x, 0.0);
   EXPECT_LT(failure_probability_->vector.x, 0.5);
+  EXPECT_GE(failure_probability_->vector.y, 0.0);
+  EXPECT_LT(failure_probability_->vector.y, 0.5);
+  EXPECT_GE(failure_probability_->vector.z, 0.0);
+  EXPECT_LT(failure_probability_->vector.z, 0.5);
 
   ASSERT_TRUE(static_cast<bool>(aligned_));
   EXPECT_EQ(aligned_->header.frame_id, "map");
@@ -204,6 +208,7 @@ TEST_F(FailureDetection, Misaligned)
   ASSERT_TRUE(rclcpp::ok());
   ASSERT_TRUE(static_cast<bool>(failure_probability_));
   EXPECT_GT(failure_probability_->vector.x, 0.5);
+  EXPECT_GT(failure_probability_->vector.y + failure_probability_->vector.z, 0.5);
 }
 
 int main(int argc, char ** argv)

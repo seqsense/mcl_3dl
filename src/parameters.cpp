@@ -240,6 +240,7 @@ bool Parameters::load(ros::NodeHandle & pnh)
     param_size("sampling_num", mrf.sampling_num_, 1);
     param_float("misalignment_ratio_threshold", mrf.misalignment_ratio_threshold_);
     param_float("unknown_ratio_threshold", mrf.unknown_ratio_threshold_);
+    param_float("coupling_strength", mrf.coupling_strength_);
     std::vector<double> matrix(
       mrf.transition_probability_matrix_.begin(), mrf.transition_probability_matrix_.end());
     mrf_pnh.param("transition_probability_matrix", matrix, matrix);

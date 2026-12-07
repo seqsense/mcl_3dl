@@ -66,6 +66,13 @@ public:
   // Row-major, rows and columns in the order of MRFFailureDetector::MeasurementClass.
   std::array<double, 9> transition_probability_matrix_ = {0.8, 0.0,       0.2,       0.0,      0.8,
                                                           0.2, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0};
+  // Negative: every point takes the message of every other one, followed by
+  // the random walk, as als_ros does. Otherwise each point takes the geometric
+  // mean of the messages of the others raised to this power: 0 classifies the
+  // points one by one, and the number of points less one equals the first pass
+  // of als_ros. With all the messages, the field settles on one class for
+  // nearly every point, and the failure probability jumps between 0 and 1.
+  float coupling_strength_ = -1.0;
 };
 
 /// Localization failure detection by misalignment recognition with a Markov
@@ -102,16 +109,26 @@ public:
   }
   static MeasurementClass getMostLikelyClass(const ClassProbabilities & probs);
 
+  /// Expected ratio of misaligned points to aligned and misaligned points, and
+  /// of unknown points to all the valid points, from the class probabilities of
+  /// the last predict(); negative when it returned negative.
+  float getMisalignmentRatio() const { return misalignment_ratio_; }
+  float getUnknownRatio() const { return unknown_ratio_; }
+
 protected:
   ClassProbabilities getLikelihoodVector(const float residual) const;
   ClassProbabilities getTransitionMessage(const ClassProbabilities & probs) const;
   std::vector<ClassProbabilities> estimateClassProbabilities(
     const std::vector<ClassProbabilities> & likelihoods);
+  std::vector<ClassProbabilities> estimateClassProbabilitiesWithCoupling(
+    const std::vector<ClassProbabilities> & likelihoods, const double coupling_strength) const;
   float predictFailureProbabilityBySampling(const std::vector<ClassProbabilities> & probs);
 
   std::shared_ptr<const MRFFailureDetectorParameters> params_;
   std::default_random_engine engine_;
   std::vector<ClassProbabilities> class_probabilities_;
+  float misalignment_ratio_ = -1.0;
+  float unknown_ratio_ = -1.0;
 };
 }  // namespace mcl_3dl
 

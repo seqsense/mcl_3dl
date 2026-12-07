@@ -1206,16 +1206,32 @@ void MCL3dlEngine::detectFailure(
   }
 
   failure_probability_ = mrf_failure_detector_->predict(residuals);
+  const float misalignment_ratio = mrf_failure_detector_->getMisalignmentRatio();
+  const float unknown_ratio = mrf_failure_detector_->getUnknownRatio();
+  const float elapsed =
+    boost::chrono::duration<float>(boost::chrono::high_resolution_clock::now() - ts).count();
+  // To compare the classification with plain counts of the residuals.
+  constexpr float bin_width = 0.1;
+  std::vector<int> histogram(std::ceil(mrf.max_residual_error_ / bin_width) + 1, 0);
+  for (const float r : residuals) {
+    ++histogram[std::min<size_t>(r / bin_width, histogram.size() - 1)];
+  }
+  std::string bins;
+  for (const int count : histogram) bins += " " + std::to_string(count);
   RCLCPP_DEBUG(
-    logger_, "Failure probability %0.3f from %d points (%0.3f sec.)", failure_probability_,
-    static_cast<int>(residuals.size()),
-    boost::chrono::duration<float>(boost::chrono::high_resolution_clock::now() - ts).count());
+    logger_,
+    "Failure probability %0.3f, misaligned %0.3f, unknown %0.3f from %d points (%0.3f sec.), "
+    "residuals per %0.1f m:%s",
+    failure_probability_, misalignment_ratio, unknown_ratio, static_cast<int>(residuals.size()),
+    elapsed, bin_width, bins.c_str());
 
   if (publish_failure_probability_cb_) {
     geometry_msgs::msg::Vector3Stamped msg;
     msg.header.stamp = stamp;
     msg.header.frame_id = params_->frame_ids_.at("base_link");
     msg.vector.x = failure_probability_;
+    msg.vector.y = misalignment_ratio;
+    msg.vector.z = unknown_ratio;
     publish_failure_probability_cb_(msg);
   }
 

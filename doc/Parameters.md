@@ -76,5 +76,9 @@ Description of the node parameters and how to tune them.
     A sampled assignment is a failure if the ratio of misaligned points to aligned and misaligned points is this or more,
 - **mrf\_failure\_detector/unknown\_ratio\_threshold** (float, default: `0.7`, unit: ratio):\
     or if the ratio of unknown points to all the points is this or more.
+- **mrf\_failure\_detector/coupling\_strength** (float, default: `-1.0`):\
+    How strongly the class of each point is drawn to those of the others: each point takes the geometric mean of the messages of the others raised to this power.
+    `0` classifies the points one by one, and a negative value lets every point take the message of every other one, as als_ros does.
+    The expected ratios in `vector.y` and `vector.z` of `failure_probability` are graded around `3` to `10`.
 
 The defaults are those of als_ros, which is for 2D LiDARs. On ROS 2, the parameter names use `.` in place of `/`.

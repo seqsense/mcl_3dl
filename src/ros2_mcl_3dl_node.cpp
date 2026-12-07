@@ -258,6 +258,7 @@ private:
       param_size("sampling_num", mrf.sampling_num_, 1);
       param_float("misalignment_ratio_threshold", mrf.misalignment_ratio_threshold_);
       param_float("unknown_ratio_threshold", mrf.unknown_ratio_threshold_);
+      param_float("coupling_strength", mrf.coupling_strength_);
       const std::vector<double> matrix = this->declare_parameter(
         "mrf_failure_detector.transition_probability_matrix",
         std::vector<double>(

@@ -90,14 +90,27 @@ float MRFFailureDetector::predict(const std::vector<float> & residuals)
   }
 
   class_probabilities_.assign(residuals.size(), ClassProbabilities{0.0, 0.0, 1.0});
+  misalignment_ratio_ = -1.0;
+  unknown_ratio_ = -1.0;
   if (valid_indices.size() <= params_->min_valid_residual_errors_num_) {
     return -1.0;
   }
 
-  const std::vector<ClassProbabilities> probs = estimateClassProbabilities(likelihoods);
+  const std::vector<ClassProbabilities> probs =
+    params_->coupling_strength_ < 0.0
+      ? estimateClassProbabilities(likelihoods)
+      : estimateClassProbabilitiesWithCoupling(likelihoods, params_->coupling_strength_);
+  double aligned = 0.0;
+  double misaligned = 0.0;
+  double unknown = 0.0;
   for (size_t i = 0; i < valid_indices.size(); ++i) {
     class_probabilities_[valid_indices[i]] = probs[i];
+    aligned += probs[i][ALIGNED];
+    misaligned += probs[i][MISALIGNED];
+    unknown += probs[i][UNKNOWN];
   }
+  misalignment_ratio_ = aligned + misaligned > 0.0 ? misaligned / (aligned + misaligned) : 0.0;
+  unknown_ratio_ = unknown / probs.size();
   return predictFailureProbabilityBySampling(probs);
 }
 
@@ -177,6 +190,40 @@ std::vector<MRFFailureDetector::ClassProbabilities> MRFFailureDetector::estimate
     }
     message = probs[to];
     from = to;
+  }
+  return probs;
+}
+
+std::vector<MRFFailureDetector::ClassProbabilities>
+MRFFailureDetector::estimateClassProbabilitiesWithCoupling(
+  const std::vector<ClassProbabilities> & likelihoods, const double coupling_strength) const
+{
+  const size_t num = likelihoods.size();
+  const double weight = num > 1 ? coupling_strength / (num - 1) : 0.0;
+
+  // A row of zeros in the transition matrix would rule a class out for good.
+  constexpr double min_message = 1e-300;
+  std::vector<ClassProbabilities> log_messages(num);
+  ClassProbabilities log_sum{0.0, 0.0, 0.0};
+  for (size_t j = 0; j < num; ++j) {
+    const ClassProbabilities message = getTransitionMessage(likelihoods[j]);
+    for (size_t k = 0; k < message.size(); ++k) {
+      log_messages[j][k] = std::log(std::max(message[k], min_message));
+      log_sum[k] += log_messages[j][k];
+    }
+  }
+
+  std::vector<ClassProbabilities> probs(num);
+  for (size_t i = 0; i < num; ++i) {
+    ClassProbabilities log_prob;
+    for (size_t k = 0; k < log_prob.size(); ++k) {
+      log_prob[k] = std::log(likelihoods[i][k]) + weight * (log_sum[k] - log_messages[i][k]);
+    }
+    const double max_log_prob = *std::max_element(log_prob.begin(), log_prob.end());
+    for (size_t k = 0; k < log_prob.size(); ++k) {
+      probs[i][k] = std::exp(log_prob[k] - max_log_prob);
+    }
+    probs[i] = normalized(probs[i]);
   }
   return probs;
 }

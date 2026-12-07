@@ -146,6 +146,84 @@ TEST(MRFFailureDetector, InvalidResidualsAreUnknown)
   EXPECT_LT(detector.predict({-1.0, -1.0, std::numeric_limits<float>::quiet_NaN()}), 0.0);
 }
 
+TEST(MRFFailureDetector, RatiosOfFullyConnectedField)
+{
+  MRFFailureDetector detector(defaultParameters(), 1);
+  detector.predict(alignedResiduals(200, 2));
+  EXPECT_GE(detector.getMisalignmentRatio(), 0.0);
+  EXPECT_LT(detector.getMisalignmentRatio(), 0.1);
+  EXPECT_GE(detector.getUnknownRatio(), 0.0);
+  EXPECT_LT(detector.getUnknownRatio(), 0.1);
+
+  detector.predict(alignedResiduals(5, 2));
+  EXPECT_LT(detector.getMisalignmentRatio(), 0.0);
+  EXPECT_LT(detector.getUnknownRatio(), 0.0);
+}
+
+namespace
+{
+struct Ratios
+{
+  float misaligned;
+  float unknown;
+};
+
+Ratios ratiosWithBadShare(
+  const float coupling_strength, const double share, const float bad_min, const float bad_max)
+{
+  const auto params = defaultParameters();
+  params->normal_distribution_var_ = 0.05 * 0.05;
+  params->max_residual_error_ = 0.6;
+  params->coupling_strength_ = coupling_strength;
+  MRFFailureDetector detector(params, 1);
+  const size_t num = 200;
+  const size_t bad = share * num;
+  auto residuals = alignedResiduals(num - bad, 2);
+  const auto bad_residuals = uniformResiduals(bad, bad_min, bad_max, 3);
+  residuals.insert(residuals.end(), bad_residuals.begin(), bad_residuals.end());
+  detector.predict(residuals);
+  return {detector.getMisalignmentRatio(), detector.getUnknownRatio()};
+}
+}  // namespace
+
+TEST(MRFFailureDetector, CoupledRatiosAreGraded)
+{
+  float prev = -1.0;
+  for (const double share : {0.0, 0.1, 0.2, 0.3, 0.4, 0.5}) {
+    const Ratios r = ratiosWithBadShare(3.0, share, 0.12, 0.22);
+    EXPECT_GT(r.misaligned, prev) << share;
+    EXPECT_LT(r.misaligned, share + 0.1) << share;
+    prev = r.misaligned;
+  }
+  EXPECT_GT(prev, 0.4);
+}
+
+TEST(MRFFailureDetector, CoupledRatiosTellMisalignmentFromUnmappedPoints)
+{
+  const Ratios misaligned = ratiosWithBadShare(10.0, 0.5, 0.12, 0.22);
+  const Ratios unmapped = ratiosWithBadShare(10.0, 0.5, 0.35, 0.6);
+  EXPECT_GT(misaligned.misaligned, 0.5);
+  EXPECT_LT(unmapped.misaligned, 0.3);
+  EXPECT_GT(unmapped.unknown, misaligned.unknown);
+}
+
+TEST(MRFFailureDetector, UncoupledClassifiesPointsOneByOne)
+{
+  const auto params = defaultParameters();
+  params->coupling_strength_ = 0.0;
+  MRFFailureDetector detector(params, 1);
+  const std::vector<float> residuals = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9};
+  detector.predict(residuals);
+  const auto & probs = detector.getClassProbabilities();
+  ASSERT_EQ(probs.size(), residuals.size());
+  for (size_t i = 1; i < probs.size() - 1; ++i) {
+    for (size_t k = 0; k < probs[i].size(); ++k) {
+      EXPECT_DOUBLE_EQ(probs[i][k], probs[0][k]);
+    }
+  }
+  EXPECT_EQ(MRFFailureDetector::getMostLikelyClass(probs.back()), MRFFailureDetector::UNKNOWN);
+}
+
 TEST(MRFFailureDetector, Deterministic)
 {
   const auto residuals = uniformResiduals(150, 0.0, 0.5, 4);
