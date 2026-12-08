@@ -42,6 +42,7 @@
 #include "ros/ros.h"
 #endif
 
+#include "mcl_3dl/mrf_failure_detector.h"
 #include "mcl_3dl/quat.h"
 #include "mcl_3dl/state_6dof.h"
 #include "mcl_3dl/vec3.h"
@@ -213,6 +214,8 @@ public:
   std::shared_ptr<PointCloudSamplerWithNormalParameters> random_sampler_with_normal_params_;
   std::shared_ptr<LidarMeasurementModelLikelihoodParameters> lidar_measurement_likelihood_params_;
   std::shared_ptr<LidarMeasurementModelBeamParameters> lidar_measurement_beam_params_;
+  bool use_mrf_failure_detector_;
+  std::shared_ptr<MRFFailureDetectorParameters> mrf_failure_detector_params_;
 
 #ifdef IS_ROS1_BUILD
 private:

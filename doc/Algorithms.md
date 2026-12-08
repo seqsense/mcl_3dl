@@ -48,3 +48,19 @@ Copied particles are spread by the Gaussian noise.
 The node spreads particle distribution by given Gaussian noise if the ratio of the measured points which have corresponding map points is smaller than the threshold.
 By using the expansion resetting, the particle distribution can recover the true pose even if there are local minimum solutions, as shown on the right side of the figure below.
 ![left: without expansion resetting, right: with expansion resetting](images/expansion_resetting.gif)
+
+### Failure detection
+
+With `use_mrf_failure_detector`, *mcl_3dl* tells how likely the estimated pose is to be wrong and publishes it as `failure_probability` (`geometry_msgs/Vector3Stamped`, the probability in `vector.x`, negative when there were too few points to tell).
+`vector.y` and `vector.z` carry the expected ratios of misaligned points to aligned and misaligned points and of unknown points to all the points used, negative in the same case.
+It implements the misalignment recognition of N. Akai et al., "Misalignment Recognition Using Markov Random Fields With Fully Connected Latent Variables for Detecting Localization Failures," IEEE RA-L 4(4), 2019, following its reference implementation in [als_ros](https://github.com/NaokiAkai/als_ros).
+
+Once per measurement, points of the scan are placed at the estimated pose, and each gets a residual: the distance to the closest map point.
+Each point is either aligned, misaligned, or unknown (not in the map, such as a person), and each class has its own residual distribution: a normal distribution folded at zero, an exponential distribution, and a uniform distribution.
+The classes of all the points are estimated together on a Markov random field in which every point is connected to every other, so the classes are decided on the whole scan rather than point by point.
+The failure probability is the share of class assignments, sampled from the estimated classes, in which too many points are misaligned or unknown.
+As every point takes the message of every other one, the classes of nearly all the points end up the same, and the failure probability is close to either 0 or 1.
+With `mrf_failure_detector/coupling_strength`, each point takes the messages of the others only as much as those of that many average points, and the expected ratios grow with the share of points that do not fit the map.
+Points that fit the map at a wrong pose leave residuals of the order of the error and raise the misaligned ratio, while points on things that are not in the map leave larger residuals and raise the unknown ratio.
+
+The points of each class are published as `~/mrf_aligned`, `~/mrf_misaligned` and `~/mrf_unknown` while subscribed.

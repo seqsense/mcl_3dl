@@ -85,6 +85,7 @@ if($ENV{ROS_VERSION} EQUAL 1)
     src/lidar_measurement_model_beam.cpp
     src/lidar_measurement_model_likelihood.cpp
     src/mcl_3dl_engine.cpp
+    src/mrf_failure_detector.cpp
     src/parameters.cpp
     src/point_types.cpp
   )
@@ -149,6 +150,7 @@ elseif($ENV{ROS_VERSION} EQUAL 2)
     src/lidar_measurement_model_beam.cpp
     src/lidar_measurement_model_likelihood.cpp
     src/mcl_3dl_engine.cpp
+    src/mrf_failure_detector.cpp
     src/parameters.cpp
     src/point_types.cpp
   )
@@ -213,6 +215,11 @@ elseif($ENV{ROS_VERSION} EQUAL 2)
     target_include_directories(test_nearest_point_grid SYSTEM PRIVATE ${PCL_INCLUDE_DIRS})
     target_link_libraries(test_nearest_point_grid ${PCL_LIBRARIES})
     target_compile_options(test_nearest_point_grid PRIVATE ${UNIT_TEST_COMPILE_OPTIONS})
+
+    ament_add_gtest(test_mrf_failure_detector
+      test/src/test_mrf_failure_detector.cpp src/mrf_failure_detector.cpp)
+    target_include_directories(test_mrf_failure_detector PRIVATE include)
+    target_compile_options(test_mrf_failure_detector PRIVATE ${UNIT_TEST_COMPILE_OPTIONS})
 
     ament_add_gtest(test_cloud_accum test/src/test_cloud_accum.cpp src/cloud_accum.cpp)
     target_include_directories(test_cloud_accum PRIVATE include)
@@ -347,6 +354,13 @@ elseif($ENV{ROS_VERSION} EQUAL 2)
     target_compile_options(ros2_test_expansion_resetting PRIVATE ${UNIT_TEST_COMPILE_OPTIONS})
     install(TARGETS ros2_test_expansion_resetting DESTINATION lib/${PROJECT_NAME})
     mcl_3dl_add_launch_test(test/tests/test_expansion_resetting_launch.py TIMEOUT 90)
+
+    ament_add_gtest_executable(ros2_test_failure_detection test/src/ros2_test_failure_detection.cpp)
+    ament_target_dependencies(ros2_test_failure_detection
+      rclcpp geometry_msgs nav_msgs sensor_msgs)
+    target_compile_options(ros2_test_failure_detection PRIVATE ${UNIT_TEST_COMPILE_OPTIONS})
+    install(TARGETS ros2_test_failure_detection DESTINATION lib/${PROJECT_NAME})
+    mcl_3dl_add_launch_test(test/tests/test_failure_detection_launch.py TIMEOUT 90)
 
     # map_before_subscribe
     ament_add_gtest_executable(ros2_test_map_before_subscribe test/src/ros2_test_map_before_subscribe.cpp)

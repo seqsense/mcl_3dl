@@ -34,6 +34,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace mcl_3dl
 {
@@ -41,7 +42,9 @@ Parameters::Parameters()
 : random_sampler_with_normal_params_(std::make_shared<PointCloudSamplerWithNormalParameters>()),
   lidar_measurement_likelihood_params_(
     std::make_shared<LidarMeasurementModelLikelihoodParameters>()),
-  lidar_measurement_beam_params_(std::make_shared<LidarMeasurementModelBeamParameters>())
+  lidar_measurement_beam_params_(std::make_shared<LidarMeasurementModelBeamParameters>()),
+  use_mrf_failure_detector_(false),
+  mrf_failure_detector_params_(std::make_shared<MRFFailureDetectorParameters>())
 {
 }
 
@@ -207,6 +210,45 @@ bool Parameters::load(ros::NodeHandle & pnh)
     int pool_ratio;
     rs_pnh.param("pool_ratio", pool_ratio, 10);
     random_sampler_with_normal_params_->pool_ratio_ = static_cast<size_t>(std::max(0, pool_ratio));
+  }
+
+  pnh.param("use_mrf_failure_detector", use_mrf_failure_detector_, false);
+  if (use_mrf_failure_detector_) {
+    ros::NodeHandle mrf_pnh(pnh, "mrf_failure_detector");
+    auto & mrf = *mrf_failure_detector_params_;
+    const auto param_float = [&mrf_pnh](const std::string & name, float & value) {
+      double v;
+      mrf_pnh.param(name, v, static_cast<double>(value));
+      value = static_cast<float>(v);
+    };
+    const auto param_size = [&mrf_pnh](const std::string & name, size_t & value, const int min) {
+      int v;
+      mrf_pnh.param(name, v, static_cast<int>(value));
+      value = static_cast<size_t>(std::max(min, v));
+    };
+    param_float("clip_near", mrf.clip_near_);
+    param_float("clip_far", mrf.clip_far_);
+    param_float("clip_z_min", mrf.clip_z_min_);
+    param_float("clip_z_max", mrf.clip_z_max_);
+    param_float("normal_distribution_mean", mrf.normal_distribution_mean_);
+    param_float("normal_distribution_var", mrf.normal_distribution_var_);
+    param_float("exponential_distribution_lambda", mrf.exponential_distribution_lambda_);
+    param_float("max_residual_error", mrf.max_residual_error_);
+    param_size("min_valid_residual_errors_num", mrf.min_valid_residual_errors_num_, 1);
+    param_size("max_residual_errors_num", mrf.max_residual_errors_num_, 2);
+    param_size("max_lpb_computation_num", mrf.max_lpb_computation_num_, 0);
+    param_size("sampling_num", mrf.sampling_num_, 1);
+    param_float("misalignment_ratio_threshold", mrf.misalignment_ratio_threshold_);
+    param_float("unknown_ratio_threshold", mrf.unknown_ratio_threshold_);
+    param_float("coupling_strength", mrf.coupling_strength_);
+    std::vector<double> matrix(
+      mrf.transition_probability_matrix_.begin(), mrf.transition_probability_matrix_.end());
+    mrf_pnh.param("transition_probability_matrix", matrix, matrix);
+    if (matrix.size() != mrf.transition_probability_matrix_.size()) {
+      ROS_ERROR("mrf_failure_detector/transition_probability_matrix must have 9 elements");
+      return false;
+    }
+    std::copy(matrix.begin(), matrix.end(), mrf.transition_probability_matrix_.begin());
   }
 
   {
