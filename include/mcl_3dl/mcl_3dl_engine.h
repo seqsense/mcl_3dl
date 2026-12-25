@@ -48,6 +48,7 @@
 #include "geometry_msgs/msg/pose_array.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
+#include "geometry_msgs/msg/vector3_stamped.hpp"
 #include "mcl_3dl_msgs/msg/status.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -73,6 +74,7 @@
 #include "mcl_3dl/lidar_measurement_models/lidar_measurement_model_likelihood.h"
 #include "mcl_3dl/motion_prediction_model_base.h"
 #include "mcl_3dl/motion_prediction_models/motion_prediction_model_differential_drive.h"
+#include "mcl_3dl/mrf_failure_detector.h"
 #include "mcl_3dl/nd.h"
 #include "mcl_3dl/nearest_point_grid.h"
 #include "mcl_3dl/noise_generators/multivariate_noise_generator.h"
@@ -211,6 +213,10 @@ public:
   /// Get the entropy from the particle filter
   float getEntropy() const;
 
+  /// Failure probability from the last measurement, negative if it could not
+  /// be told or use_mrf_failure_detector is off.
+  float getFailureProbability() const { return failure_probability_; }
+
   /// Access to parameters (read-only)
   const Parameters & params() const { return *params_; }
 
@@ -231,6 +237,12 @@ public:
   using PublishMapCloudCallback = std::function<void(const sensor_msgs::msg::PointCloud2 &)>;
   using BroadcastTransformCallback =
     std::function<void(const std::vector<geometry_msgs::msg::TransformStamped> &)>;
+  using PublishFailureProbabilityCallback =
+    std::function<void(const geometry_msgs::msg::Vector3Stamped &)>;
+  /// Points of each class of the failure detector; name is mrf_aligned,
+  /// mrf_misaligned or mrf_unknown.
+  using PublishClassifiedCallback =
+    std::function<void(const std::string & name, const sensor_msgs::msg::PointCloud2 &)>;
   using DiagUpdateCallback = std::function<void()>;
   using CheckSubscribersCallback = std::function<bool(const std::string & topic)>;
 
@@ -248,6 +260,11 @@ public:
   {
     broadcast_transform_cb_ = cb;
   }
+  void setPublishFailureProbabilityCallback(PublishFailureProbabilityCallback cb)
+  {
+    publish_failure_probability_cb_ = cb;
+  }
+  void setPublishClassifiedCallback(PublishClassifiedCallback cb) { publish_classified_cb_ = cb; }
   void setDiagUpdateCallback(DiagUpdateCallback cb) { diag_update_cb_ = cb; }
   void setCheckSubscribersCallback(CheckSubscribersCallback cb) { check_subscribers_cb_ = cb; }
 
@@ -276,6 +293,9 @@ protected:
   void accumClear();
   void loadMapCloud(const pcl::PointCloud<PointType>::Ptr & map_cloud);
   void publishParticles();
+  void detectFailure(
+    const State6DOF & pose, const pcl::PointCloud<PointType> & pc_local,
+    const rclcpp::Time & stamp);
 
   tf2_ros::Buffer & tfbuf_;
   rclcpp::Logger logger_;
@@ -324,6 +344,8 @@ protected:
   std::map<std::string, LidarMeasurementModelBase::Ptr> lidar_measurements_;
   std::unique_ptr<PointCloudRandomSampler<PointType>> sampler_;
   ImuMeasurementModelBase::Ptr imu_measurement_model_;
+  std::unique_ptr<MRFFailureDetector> mrf_failure_detector_;
+  float failure_probability_;
   MotionPredictionModelBase::Ptr motion_prediction_model_;
 
   std::random_device seed_gen_;
@@ -338,6 +360,8 @@ protected:
   PublishStatusCallback publish_status_cb_;
   PublishMapCloudCallback publish_map_cloud_cb_;
   BroadcastTransformCallback broadcast_transform_cb_;
+  PublishFailureProbabilityCallback publish_failure_probability_cb_;
+  PublishClassifiedCallback publish_classified_cb_;
   DiagUpdateCallback diag_update_cb_;
   CheckSubscribersCallback check_subscribers_cb_;
 };

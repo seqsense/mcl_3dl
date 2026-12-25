@@ -31,6 +31,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -39,6 +40,7 @@
 #include "diagnostic_updater/diagnostic_updater.hpp"
 #include "geometry_msgs/msg/pose_array.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "geometry_msgs/msg/vector3_stamped.hpp"
 #include "mcl_3dl/mcl_3dl_engine.h"
 #include "mcl_3dl/parameters.h"
 #include "mcl_3dl_msgs/msg/status.hpp"
@@ -230,6 +232,46 @@ private:
         std::max<int64_t>(0, this->declare_parameter("random_sampler_with_normal.pool_ratio", 10)));
     }
 
+    params_.use_mrf_failure_detector_ = this->declare_parameter("use_mrf_failure_detector", false);
+    if (params_.use_mrf_failure_detector_) {
+      auto & mrf = *params_.mrf_failure_detector_params_;
+      const auto param_float = [this](const std::string & name, float & value) {
+        value = static_cast<float>(
+          this->declare_parameter("mrf_failure_detector." + name, static_cast<double>(value)));
+      };
+      const auto param_size = [this](const std::string & name, size_t & value, const int64_t min) {
+        value = static_cast<size_t>(std::max<int64_t>(
+          min,
+          this->declare_parameter("mrf_failure_detector." + name, static_cast<int64_t>(value))));
+      };
+      param_float("clip_near", mrf.clip_near_);
+      param_float("clip_far", mrf.clip_far_);
+      param_float("clip_z_min", mrf.clip_z_min_);
+      param_float("clip_z_max", mrf.clip_z_max_);
+      param_float("normal_distribution_mean", mrf.normal_distribution_mean_);
+      param_float("normal_distribution_var", mrf.normal_distribution_var_);
+      param_float("exponential_distribution_lambda", mrf.exponential_distribution_lambda_);
+      param_float("max_residual_error", mrf.max_residual_error_);
+      param_size("min_valid_residual_errors_num", mrf.min_valid_residual_errors_num_, 1);
+      param_size("max_residual_errors_num", mrf.max_residual_errors_num_, 2);
+      param_size("max_lpb_computation_num", mrf.max_lpb_computation_num_, 0);
+      param_size("sampling_num", mrf.sampling_num_, 1);
+      param_float("misalignment_ratio_threshold", mrf.misalignment_ratio_threshold_);
+      param_float("unknown_ratio_threshold", mrf.unknown_ratio_threshold_);
+      param_float("coupling_strength", mrf.coupling_strength_);
+      const std::vector<double> matrix = this->declare_parameter(
+        "mrf_failure_detector.transition_probability_matrix",
+        std::vector<double>(
+          mrf.transition_probability_matrix_.begin(), mrf.transition_probability_matrix_.end()));
+      if (matrix.size() != mrf.transition_probability_matrix_.size()) {
+        RCLCPP_ERROR(
+          this->get_logger(),
+          "mrf_failure_detector.transition_probability_matrix must have 9 elements");
+        return false;
+      }
+      std::copy(matrix.begin(), matrix.end(), mrf.transition_probability_matrix_.begin());
+    }
+
     // Likelihood model parameters
     {
       int num_points = this->declare_parameter("likelihood.num_points", 96);
@@ -376,10 +418,24 @@ private:
       [this](const std::vector<geometry_msgs::msg::TransformStamped> & transforms) {
         tfb_.sendTransform(transforms);
       });
+    engine_.setPublishFailureProbabilityCallback(
+      [this](const geometry_msgs::msg::Vector3Stamped & probability) {
+        auto msg = std::make_unique<geometry_msgs::msg::Vector3Stamped>(probability);
+        pub_failure_probability_->publish(std::move(msg));
+      });
+    engine_.setPublishClassifiedCallback(
+      [this](const std::string & name, const sensor_msgs::msg::PointCloud2 & pc) {
+        const auto it = pub_classified_.find(name);
+        if (it == pub_classified_.end()) return;
+        auto msg = std::make_unique<sensor_msgs::msg::PointCloud2>(pc);
+        it->second->publish(std::move(msg));
+      });
     engine_.setDiagUpdateCallback([this]() { diag_updater_.force_update(); });
     engine_.setCheckSubscribersCallback([this](const std::string & topic) -> bool {
       if (topic == "matched") return pub_matched_->get_subscription_count() > 0;
       if (topic == "unmatched") return pub_unmatched_->get_subscription_count() > 0;
+      const auto it = pub_classified_.find(topic);
+      if (it != pub_classified_.end()) return it->second->get_subscription_count() > 0;
       return false;
     });
   }
@@ -444,6 +500,14 @@ private:
       "~/matched", rclcpp::QoS(2).transient_local());
     pub_unmatched_ = this->create_publisher<sensor_msgs::msg::PointCloud2>(
       "~/unmatched", rclcpp::QoS(2).transient_local());
+    if (params_.use_mrf_failure_detector_) {
+      pub_failure_probability_ =
+        this->create_publisher<geometry_msgs::msg::Vector3Stamped>("failure_probability", 1);
+      for (const std::string name : {"mrf_aligned", "mrf_misaligned", "mrf_unknown"}) {
+        pub_classified_[name] = this->create_publisher<sensor_msgs::msg::PointCloud2>(
+          "~/" + name, rclcpp::QoS(2).transient_local());
+      }
+    }
   }
 
   void setupServices()
@@ -506,6 +570,9 @@ private:
     stat.add("Map Availability", has_map ? "true" : "false");
     stat.add("Odometry Availability", has_odom ? "true" : "false");
     stat.add("IMU Availability", has_imu ? "true" : "false");
+    if (params_.use_mrf_failure_detector_) {
+      stat.add("Failure Probability", engine_.getFailureProbability());
+    }
 
     mcl_3dl_msgs::msg::Status status = engine_.getStatus();
     status.entropy = engine_.getEntropy();
@@ -542,6 +609,9 @@ private:
   rclcpp::Publisher<mcl_3dl_msgs::msg::Status>::SharedPtr pub_status_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_matched_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_unmatched_;
+  rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr pub_failure_probability_;
+  std::map<std::string, rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr>
+    pub_classified_;
 
   // Services
   rclcpp::Service<mcl_3dl_msgs::srv::ResizeParticle>::SharedPtr srv_particle_size_;
