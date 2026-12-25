@@ -124,17 +124,20 @@ TEST(State6DOF, CovarianceMatrix)
 
   const auto generate_state = [&mt, &x_dis, &y_dis, &z_dis,
                                &yaw_dis](const bool use_rpy) -> mcl_3dl::State6DOF {
+    // The evaluation order of function arguments depends on the platform.
+    const float x = x_dis(mt);
+    const float y = y_dis(mt);
+    const float z = z_dis(mt);
+    const float yaw = yaw_dis(mt);
     if (use_rpy) {
-      return mcl_3dl::State6DOF(
-        mcl_3dl::Vec3(x_dis(mt), y_dis(mt), z_dis(mt)), mcl_3dl::Vec3(0, 0, yaw_dis(mt)));
+      return mcl_3dl::State6DOF(mcl_3dl::Vec3(x, y, z), mcl_3dl::Vec3(0, 0, yaw));
     } else {
       return mcl_3dl::State6DOF(
-        mcl_3dl::Vec3(x_dis(mt), y_dis(mt), z_dis(mt)),
-        mcl_3dl::Quat(mcl_3dl::Vec3(0.0, 0.0, 1.0), yaw_dis(mt)));
+        mcl_3dl::Vec3(x, y, z), mcl_3dl::Quat(mcl_3dl::Vec3(0.0, 0.0, 1.0), yaw));
     }
   };
 
-  const std::size_t N = 500;
+  const std::size_t N = 5000;
   for (std::size_t n = 0; n < N; n++) {
     mcl_3dl::State6DOF s = generate_state(n % 2 == 0);
     for (std::size_t j = 0; j < 6; j++) {
